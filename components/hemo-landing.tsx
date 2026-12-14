@@ -32,7 +32,7 @@ export function HemoLanding() {
             <a href="#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
             <a href="#blood-groups" onClick={() => setMenuOpen(false)}>Blood groups</a>
             <div className="nav-actions">
-              <Link href="/login" className="login-link">Log in</Link>
+              <Link href="/auth-selector" className="login-link">Log in</Link>
               <Link href="/register" className="button button-red button-small">Join the community <ArrowUpRight aria-hidden="true" /></Link>
             </div>
           </nav>
@@ -47,7 +47,7 @@ export function HemoLanding() {
           <p className="hero-description">When someone needs blood, the right connection can change everything. Hemo Orbit brings donors and communities closer, when it matters most.</p>
           <div className="hero-actions">
             <Link href="/register" className="button button-red">Become a donor <ArrowRight aria-hidden="true" /></Link>
-            <Link href="/login" className="button button-quiet"><Search aria-hidden="true" /> Find blood</Link>
+            <Link href="/auth-selector" className="button button-quiet"><Search aria-hidden="true" /> Find blood</Link>
           </div>
           <div className="hero-note"><div className="avatar-stack" aria-hidden="true"><span>R</span><span>A</span><span>M</span><span>+</span></div><span>Small acts. A stronger circle of care.</span></div>
         </div>

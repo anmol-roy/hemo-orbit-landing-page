@@ -1,425 +1,350 @@
-'use server'
+import { desc, eq, and, ilike } from 'drizzle-orm'
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { AlertTriangle, ChevronRight, Search } from 'lucide-react'
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { emergencyAlerts, bloodRequests, user } from '@/lib/db/schema'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
-import { desc } from 'drizzle-orm'
+import { bloodRequests, donorResponses } from '@/lib/db/schema'
 
-export default async function EmergencyPage() {
-  // Server-side auth check
+export const metadata = { title: 'Emergency Monitoring | Admin Dashboard | Hemo Orbit' }
+
+export default async function EmergencyPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ 
+    urgency?: string
+    bloodGroup?: string
+    city?: string
+    status?: string
+    search?: string
+  }>
+}) {
   const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user || session.user.role !== 'ADMIN') {
-    redirect('/login')
-  }
-  if (!session.user.onboardingComplete) {
-    redirect('/onboarding')
-  }
+  if (!session?.user || session.user.role !== 'ADMIN') redirect('/login')
 
-  // Fetch all emergency alerts and related data
-  const alerts = await db
-    .select()
-    .from(emergencyAlerts)
-    .orderBy(desc(emergencyAlerts.createdAt))
+  const params = await searchParams
+  const urgencyFilter = params.urgency || 'all'
+  const bloodGroupFilter = params.bloodGroup || 'all'
+  const cityFilter = params.city || 'all'
+  const statusFilter = params.status || 'PENDING'
+  const searchTerm = params.search || ''
 
-  const allRequests = await db
-    .select()
-    .from(bloodRequests)
-
-  const allUsers = await db
-    .select()
-    .from(user)
-
-  // Build user map for quick lookup
-  const userMap = new Map(allUsers.map(u => [u.id, u]))
-
-  // Build alert list with related request info
-  const alertsWithDetails = alerts.map(alert => {
-    const request = allRequests.find(r => r.id === alert.requestId)
-    const requester = request ? userMap.get(request.userId) : null
-
-    return {
-      ...alert,
-      request,
-      requester,
-      responseRate: alert.notifiedDonors > 0 ? Math.round((alert.respondedDonors / alert.notifiedDonors) * 100) : 0,
-      timeActive: alert.resolvedAt
-        ? Math.round(
-            (new Date(alert.resolvedAt).getTime() - new Date(alert.createdAt).getTime()) / (1000 * 60)
-          )
-        : Math.round(
-            (new Date().getTime() - new Date(alert.createdAt).getTime()) / (1000 * 60)
-          ),
+  try {
+    // Build where conditions
+    const conditions: any[] = []
+    
+    if (statusFilter !== 'all') {
+      conditions.push(eq(bloodRequests.status, statusFilter))
+    } else {
+      // Default to pending emergencies
+      conditions.push(eq(bloodRequests.status, 'PENDING'))
     }
-  })
 
-  // Statistics
-  const activeAlerts = alertsWithDetails.filter(a => a.status === 'ACTIVE').length
-  const resolvedAlerts = alertsWithDetails.filter(a => a.status === 'RESOLVED').length
-  const criticalAlerts = alertsWithDetails.filter(a => a.escalationLevel === 'CRITICAL').length
-  const totalNotified = alertsWithDetails.reduce((sum, a) => sum + a.notifiedDonors, 0)
-  const totalResponded = alertsWithDetails.reduce((sum, a) => sum + a.respondedDonors, 0)
-  const averageResponseRate =
-    totalNotified > 0 ? Math.round((totalResponded / totalNotified) * 100) : 0
+    if (searchTerm) {
+      conditions.push(ilike(bloodRequests.hospitalName, `%${searchTerm}%`))
+    }
 
-  // Escalation level breakdown
-  const escalationStats = {
-    normal: alertsWithDetails.filter(a => a.escalationLevel === 'NORMAL').length,
-    high: alertsWithDetails.filter(a => a.escalationLevel === 'HIGH').length,
-    critical: criticalAlerts,
+    let requests = await db
+      .select({
+        id: bloodRequests.id,
+        bloodGroup: bloodRequests.bloodGroup,
+        units: bloodRequests.units,
+        urgency: bloodRequests.urgency,
+        hospital: bloodRequests.hospitalName,
+        city: bloodRequests.city,
+        status: bloodRequests.status,
+        createdAt: bloodRequests.createdAt,
+        patientName: bloodRequests.patientName,
+      })
+      .from(bloodRequests)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(bloodRequests.createdAt))
+      .limit(200)
+
+    // Client-side filtering for additional criteria
+    if (urgencyFilter !== 'all') {
+      requests = requests.filter(r => r.urgency === urgencyFilter)
+    }
+    if (bloodGroupFilter !== 'all') {
+      requests = requests.filter(r => r.bloodGroup === bloodGroupFilter)
+    }
+    if (cityFilter !== 'all') {
+      requests = requests.filter(r => r.city === cityFilter)
+    }
+
+    // Fetch donor responses for all requests
+    const responseData = await db.select().from(donorResponses)
+
+    const stats = {
+      total: requests.filter(r => r.urgency === 'CRITICAL' || r.urgency === 'URGENT').length,
+      critical: requests.filter(r => r.urgency === 'CRITICAL').length,
+      pending: requests.filter(r => r.status === 'PENDING').length,
+      resolved: requests.filter(r => r.status === 'FULFILLED').length,
+      notified: requests.length, // Approximate
+      responses: responseData.filter(r => r.status === 'ACCEPTED').length,
+    }
+
+    // Get unique values for filters
+    const allRequests = await db.select().from(bloodRequests).limit(500)
+    const uniqueCities = [...new Set(allRequests.map(r => r.city))].sort()
+    const uniqueBloodGroups = [...new Set(allRequests.map(r => r.bloodGroup))].sort()
+    const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+
+    const getUrgencyColor = (urgency: string) => {
+      switch (urgency) {
+        case 'CRITICAL':
+          return '#dc2626'
+        case 'URGENT':
+          return '#f59e0b'
+        case 'NORMAL':
+          return '#10b981'
+        default:
+          return '#6b7280'
+      }
+    }
+
+    return (
+      <div className="admin-page">
+        <div className="admin-page-header">
+          <h1>Emergency Monitoring</h1>
+          <p>Monitor critical blood requests and coordinate urgent donor responses</p>
+        </div>
+
+        {/* Summary Cards */}
+        <div className="admin-stats-grid">
+          <div className="admin-stat-card">
+            <div className="stat-label">Emergency Requests</div>
+            <div className="stat-value" style={{ color: '#dc2626' }}>{stats.total}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Critical</div>
+            <div className="stat-value" style={{ color: '#dc2626' }}>{stats.critical}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Pending</div>
+            <div className="stat-value" style={{ color: '#f59e0b' }}>{stats.pending}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Resolved</div>
+            <div className="stat-value" style={{ color: '#10b981' }}>{stats.resolved}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Donors Notified</div>
+            <div className="stat-value">{stats.notified}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Responses Received</div>
+            <div className="stat-value" style={{ color: '#3b82f6' }}>{stats.responses}</div>
+          </div>
+        </div>
+
+        {/* Advanced Filters */}
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '1rem',
+          marginBottom: '2rem',
+          padding: '1.5rem',
+          backgroundColor: 'var(--admin-surface)',
+          borderRadius: '0.5rem',
+          border: '1px solid var(--admin-border)',
+        }}>
+          {/* Search */}
+          <div style={{ position: 'relative' }}>
+            <input
+              type="text"
+              placeholder="Search hospital..."
+              defaultValue={searchTerm}
+              style={{
+                width: '100%',
+                padding: '0.5rem 1rem 0.5rem 2.5rem',
+                border: '1px solid var(--admin-border)',
+                borderRadius: '0.5rem',
+                fontSize: '0.875rem',
+                backgroundColor: 'var(--admin-background)',
+              }}
+            />
+            <Search size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', opacity: 0.5 }} />
+          </div>
+
+          {/* Urgency Filter */}
+          <select
+            defaultValue={urgencyFilter}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-background)',
+            }}
+          >
+            <option value="all">All Urgency</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="URGENT">Urgent</option>
+            <option value="NORMAL">Normal</option>
+          </select>
+
+          {/* Blood Group Filter */}
+          <select
+            defaultValue={bloodGroupFilter}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-background)',
+            }}
+          >
+            <option value="all">All Blood Groups</option>
+            {bloodGroups.map(bg => <option key={bg} value={bg}>{bg}</option>)}
+          </select>
+
+          {/* City Filter */}
+          <select
+            defaultValue={cityFilter}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-background)',
+            }}
+          >
+            <option value="all">All Cities</option>
+            {uniqueCities.map(city => <option key={city} value={city}>{city}</option>)}
+          </select>
+
+          {/* Status Filter */}
+          <select
+            defaultValue={statusFilter}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-background)',
+            }}
+          >
+            <option value="PENDING">Pending</option>
+            <option value="FULFILLED">Fulfilled</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="all">All Status</option>
+          </select>
+        </div>
+
+        {/* Emergency Request Table */}
+        <div className="admin-table-container">
+          {requests.length > 0 ? (
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Request ID</th>
+                  <th>Patient/Hospital</th>
+                  <th>Blood Group</th>
+                  <th>Units</th>
+                  <th>City</th>
+                  <th>Urgency</th>
+                  <th>Status</th>
+                  <th>Responses</th>
+                  <th>Created</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {requests.map((request) => {
+                  const requestResponses = responseData.filter(r => r.requestId === request.id)
+                  return (
+                    <tr key={request.id}>
+                      <td style={{ fontWeight: 500, fontFamily: 'monospace', fontSize: '0.875rem' }}>{request.id.substring(0, 8)}</td>
+                      <td style={{ fontSize: '0.875rem' }}>
+                        <div style={{ fontWeight: 500 }}>{request.hospital}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--admin-text-secondary)' }}>{request.patientName}</div>
+                      </td>
+                      <td style={{ fontWeight: 600, color: '#dc2626' }}>{request.bloodGroup}</td>
+                      <td style={{ textAlign: 'center' }}>{request.units}</td>
+                      <td style={{ fontSize: '0.875rem' }}>{request.city}</td>
+                      <td>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '0.25rem 0.5rem',
+                            backgroundColor: 
+                              request.urgency === 'CRITICAL' ? 'rgba(220, 38, 38, 0.1)' :
+                              request.urgency === 'URGENT' ? 'rgba(245, 158, 11, 0.1)' :
+                              'rgba(16, 185, 129, 0.1)',
+                            color: getUrgencyColor(request.urgency),
+                            borderRadius: '0.25rem',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                          }}
+                        >
+                          {request.urgency}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '0.25rem 0.5rem',
+                            backgroundColor: request.status === 'PENDING' ? 'rgba(59, 130, 246, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                            color: request.status === 'PENDING' ? '#1e40af' : '#065f46',
+                            borderRadius: '0.25rem',
+                            fontSize: '0.75rem',
+                            fontWeight: 500,
+                          }}
+                        >
+                          {request.status}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'center', fontWeight: 600, color: '#3b82f6' }}>{requestResponses.length}</td>
+                      <td style={{ fontSize: '0.875rem' }}>{new Date(request.createdAt).toLocaleDateString()}</td>
+                      <td>
+                        <a
+                          href={`/admin/emergency/${request.id}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                            color: '#3b82f6',
+                            fontSize: '0.875rem',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          Review <ChevronRight size={14} />
+                        </a>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--admin-text-secondary)' }}>
+              <AlertTriangle size={40} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
+              <p>No emergency requests found</p>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  } catch (error) {
+    console.error('Emergency page error:', error)
+    return (
+      <div className="admin-page">
+        <div className="admin-page-header">
+          <h1>Emergency Monitoring</h1>
+          <p>Monitor critical blood requests and coordinate urgent donor responses</p>
+        </div>
+        <div style={{ padding: '2rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: '0.5rem', color: '#7f1d1d' }}>
+          <p>Unable to load emergency data. Some database tables may not be initialized yet.</p>
+        </div>
+      </div>
+    )
   }
-
-  // Blood group demand in alerts
-  const demandByBloodGroup = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map(bg => ({
-    bloodGroup: bg,
-    count: alertsWithDetails.filter(a => a.request?.bloodGroup === bg).length,
-    totalUnits: alertsWithDetails
-      .filter(a => a.request?.bloodGroup === bg)
-      .reduce((sum, a) => sum + (a.request?.units || 0), 0),
-  }))
-
-  return (
-    <div className="admin-emergency-page">
-      <div className="admin-page-header">
-        <div className="admin-page-title-section">
-          <h1>Emergency Management</h1>
-          <p>Monitor critical blood requests and emergency alerts</p>
-        </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-secondary">Create Emergency Alert</button>
-          <button className="admin-btn admin-btn-secondary">View Analytics</button>
-        </div>
-      </div>
-
-      {/* Overview Stats */}
-      <div className="admin-stats-grid">
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Active Emergencies</div>
-          <div className="admin-stat-value" style={{ color: '#ef4444' }}>
-            {activeAlerts}
-          </div>
-          <div className="admin-stat-subtext">Currently ongoing</div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Critical Alerts</div>
-          <div className="admin-stat-value" style={{ color: '#dc2636' }}>
-            {criticalAlerts}
-          </div>
-          <div className="admin-stat-subtext">Top priority</div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Avg Response Rate</div>
-          <div className="admin-stat-value" style={{ color: '#06b6d4' }}>
-            {averageResponseRate}%
-          </div>
-          <div className="admin-stat-subtext">Donor engagement</div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Resolved</div>
-          <div className="admin-stat-value" style={{ color: '#4ade80' }}>
-            {resolvedAlerts}
-          </div>
-          <div className="admin-stat-subtext">Completed alerts</div>
-        </div>
-      </div>
-
-      {/* Escalation Level Distribution */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Escalation Level Breakdown</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Escalation Level</th>
-              <th>Count</th>
-              <th>Percentage</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            <tr className="admin-table-row">
-              <td className="admin-table-cell">
-                <span
-                  className="admin-badge"
-                  style={{
-                    backgroundColor: '#06b6d420',
-                    color: '#06b6d4',
-                  }}
-                >
-                  NORMAL
-                </span>
-              </td>
-              <td className="admin-table-cell font-semibold">{escalationStats.normal}</td>
-              <td className="admin-table-cell">
-                {alerts.length > 0
-                  ? Math.round((escalationStats.normal / alerts.length) * 100)
-                  : 0}
-                %
-              </td>
-            </tr>
-            <tr className="admin-table-row">
-              <td className="admin-table-cell">
-                <span
-                  className="admin-badge"
-                  style={{
-                    backgroundColor: '#f9731620',
-                    color: '#f97316',
-                  }}
-                >
-                  HIGH
-                </span>
-              </td>
-              <td className="admin-table-cell font-semibold">{escalationStats.high}</td>
-              <td className="admin-table-cell">
-                {alerts.length > 0
-                  ? Math.round((escalationStats.high / alerts.length) * 100)
-                  : 0}
-                %
-              </td>
-            </tr>
-            <tr className="admin-table-row">
-              <td className="admin-table-cell">
-                <span
-                  className="admin-badge"
-                  style={{
-                    backgroundColor: '#ef444420',
-                    color: '#ef4444',
-                  }}
-                >
-                  CRITICAL
-                </span>
-              </td>
-              <td className="admin-table-cell font-semibold">{escalationStats.critical}</td>
-              <td className="admin-table-cell">
-                {alerts.length > 0
-                  ? Math.round((escalationStats.critical / alerts.length) * 100)
-                  : 0}
-                %
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Blood Group Demand in Emergencies */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Critical Blood Group Demand</h2>
-        </div>
-        <div className="admin-blood-group-grid">
-          {demandByBloodGroup.map(stat => (
-            <div key={stat.bloodGroup} className="admin-bg-emergency-card">
-              <div className="admin-bg-title">{stat.bloodGroup}</div>
-              <div className="admin-bg-emergency-alerts">{stat.count} alerts</div>
-              <div className="admin-bg-emergency-units">{stat.totalUnits} units needed</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Active Emergencies */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Active Emergency Alerts</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Alert ID</th>
-              <th>Patient</th>
-              <th>Blood Group</th>
-              <th>Units Needed</th>
-              <th>Escalation</th>
-              <th>Notified</th>
-              <th>Responded</th>
-              <th>Time Active</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {alertsWithDetails
-              .filter(a => a.status === 'ACTIVE')
-              .slice(0, 25)
-              .map(alert => {
-                const escalationColor =
-                  alert.escalationLevel === 'CRITICAL'
-                    ? '#ef4444'
-                    : alert.escalationLevel === 'HIGH'
-                      ? '#f97316'
-                      : '#06b6d4'
-
-                return (
-                  <tr key={alert.id} className="admin-table-row">
-                    <td className="admin-table-cell font-mono text-sm">{alert.id.slice(0, 8)}</td>
-                    <td className="admin-table-cell font-semibold">
-                      {alert.request?.patientName || '—'}
-                    </td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: '#dc263620',
-                          color: '#dc2636',
-                        }}
-                      >
-                        {alert.request?.bloodGroup || '—'}
-                      </span>
-                    </td>
-                    <td className="admin-table-cell">{alert.request?.units || 0}</td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: `${escalationColor}20`,
-                          color: escalationColor,
-                        }}
-                      >
-                        {alert.escalationLevel}
-                      </span>
-                    </td>
-                    <td className="admin-table-cell">
-                      <span className="admin-badge-info">{alert.notifiedDonors}</span>
-                    </td>
-                    <td className="admin-table-cell">
-                      <span className="admin-badge-success">{alert.respondedDonors}</span>
-                    </td>
-                    <td className="admin-table-cell">{alert.timeActive} min</td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: '#ef444420',
-                          color: '#ef4444',
-                        }}
-                      >
-                        ACTIVE
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })}
-          </tbody>
-        </table>
-
-        {alertsWithDetails.filter(a => a.status === 'ACTIVE').length === 0 && (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-            No active emergency alerts at the moment.
-          </div>
-        )}
-      </div>
-
-      {/* Recent Resolved Emergencies */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Recently Resolved Emergencies</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Patient</th>
-              <th>Blood Group</th>
-              <th>Units Requested</th>
-              <th>Escalation</th>
-              <th>Donor Response Rate</th>
-              <th>Resolution Time</th>
-              <th>Resolved</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {alertsWithDetails
-              .filter(a => a.status === 'RESOLVED')
-              .slice(0, 20)
-              .map(alert => {
-                const escalationColor =
-                  alert.escalationLevel === 'CRITICAL'
-                    ? '#ef4444'
-                    : alert.escalationLevel === 'HIGH'
-                      ? '#f97316'
-                      : '#06b6d4'
-
-                return (
-                  <tr key={alert.id} className="admin-table-row">
-                    <td className="admin-table-cell font-semibold">
-                      {alert.request?.patientName || '—'}
-                    </td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: '#dc263620',
-                          color: '#dc2636',
-                        }}
-                      >
-                        {alert.request?.bloodGroup || '—'}
-                      </span>
-                    </td>
-                    <td className="admin-table-cell">{alert.request?.units || 0}</td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: `${escalationColor}20`,
-                          color: escalationColor,
-                        }}
-                      >
-                        {alert.escalationLevel}
-                      </span>
-                    </td>
-                    <td className="admin-table-cell">
-                      <span
-                        className="admin-badge"
-                        style={{
-                          backgroundColor: alert.responseRate > 50 ? '#4ade8020' : '#f1f5f920',
-                          color: alert.responseRate > 50 ? '#4ade80' : '#64748b',
-                        }}
-                      >
-                        {alert.responseRate}%
-                      </span>
-                    </td>
-                    <td className="admin-table-cell">{alert.timeActive} min</td>
-                    <td className="admin-table-cell text-sm">{alert.resolvedAt?.toString().split('T')[0]}</td>
-                  </tr>
-                )
-              })}
-          </tbody>
-        </table>
-
-        {alertsWithDetails.filter(a => a.status === 'RESOLVED').length === 0 && (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-            No resolved emergency alerts yet.
-          </div>
-        )}
-      </div>
-
-      {/* Quick Stats */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Engagement Metrics</h2>
-        </div>
-        <div className="admin-metrics-grid">
-          <div className="admin-metric-card">
-            <div className="admin-metric-label">Total Donors Notified</div>
-            <div className="admin-metric-value">{totalNotified}</div>
-          </div>
-          <div className="admin-metric-card">
-            <div className="admin-metric-label">Total Responded</div>
-            <div className="admin-metric-value" style={{ color: '#4ade80' }}>
-              {totalResponded}
-            </div>
-          </div>
-          <div className="admin-metric-card">
-            <div className="admin-metric-label">Average Response Rate</div>
-            <div className="admin-metric-value" style={{ color: '#06b6d4' }}>
-              {averageResponseRate}%
-            </div>
-          </div>
-          <div className="admin-metric-card">
-            <div className="admin-metric-label">Total Alerts</div>
-            <div className="admin-metric-value">{alerts.length}</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
 }

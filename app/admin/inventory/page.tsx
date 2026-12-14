@@ -1,251 +1,233 @@
-'use server'
+import { desc, eq } from 'drizzle-orm'
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { Droplet, Plus } from 'lucide-react'
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { inventoryUnits, hospitalRecords } from '@/lib/db/schema'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
-import { desc, eq } from 'drizzle-orm'
+import { inventoryUnits } from '@/lib/db/schema'
 
-const BLOOD_GROUPS = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-']
-const COMPONENT_TYPES = ['WHOLE_BLOOD', 'PLASMA', 'RBC', 'PLATELETS', 'CRYOPRECIPITATE']
+export const metadata = { title: 'Blood Inventory | Admin Dashboard | Hemo Orbit' }
 
-export default async function InventoryPage() {
-  // Server-side auth check
+export default async function InventoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ bloodGroup?: string; status?: string }>
+}) {
   const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user || session.user.role !== 'ADMIN') {
-    redirect('/login')
-  }
-  if (!session.user.onboardingComplete) {
-    redirect('/onboarding')
-  }
+  if (!session?.user || session.user.role !== 'ADMIN') redirect('/login')
 
-  // Fetch all inventory units
-  const allUnits = await db
-    .select()
-    .from(inventoryUnits)
-    .orderBy(desc(inventoryUnits.createdAt))
+  const params = await searchParams
+  const bloodGroup = params.bloodGroup || 'all'
+  const statusFilter = params.status || 'all'
 
-  // Fetch hospitals for reference
-  const hospitals = await db.select().from(hospitalRecords)
+  let inventory: any[] = []
+  
+  try {
+    inventory = await db.select().from(inventoryUnits).orderBy(desc(inventoryUnits.createdAt)).limit(200)
 
-  // Calculate statistics by blood group
-  const statsByBloodGroup = BLOOD_GROUPS.map(bg => {
-    const bgUnits = allUnits.filter(u => u.bloodGroup === bg)
-    return {
-      bloodGroup: bg,
-      available: bgUnits.filter(u => u.status === 'AVAILABLE').length,
-      reserved: bgUnits.filter(u => u.status === 'RESERVED').length,
-      used: bgUnits.filter(u => u.status === 'USED').length,
-      expired: bgUnits.filter(u => u.status === 'EXPIRED').length,
-      total: bgUnits.length,
+    if (bloodGroup !== 'all') {
+      inventory = inventory.filter(i => i.bloodGroup === bloodGroup)
     }
-  })
-
-  // Calculate statistics by component type
-  const statsByComponent = COMPONENT_TYPES.map(ct => {
-    const ctUnits = allUnits.filter(u => u.componentType === ct)
-    return {
-      componentType: ct,
-      available: ctUnits.filter(u => u.status === 'AVAILABLE').length,
-      reserved: ctUnits.filter(u => u.status === 'RESERVED').length,
-      used: ctUnits.filter(u => u.status === 'USED').length,
-      expired: ctUnits.filter(u => u.status === 'EXPIRED').length,
-      total: ctUnits.length,
+    if (statusFilter !== 'all') {
+      inventory = inventory.filter(i => i.status === statusFilter)
     }
-  })
+  } catch (tableError) {
+    // Table doesn't exist yet, use empty array
+    inventory = []
+  }
 
-  // Get recently added units
-  const recentUnits = allUnits.slice(0, 20)
+  try {
 
-  // Calculate total inventory
-  const totalAvailable = allUnits.filter(u => u.status === 'AVAILABLE').length
-  const totalReserved = allUnits.filter(u => u.status === 'RESERVED').length
-  const totalUsed = allUnits.filter(u => u.status === 'USED').length
-  const totalExpired = allUnits.filter(u => u.status === 'EXPIRED').length
+    const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+    const stats = {
+      total: inventory.length,
+      available: inventory.filter(i => i.status === 'AVAILABLE').length,
+      reserved: inventory.filter(i => i.status === 'RESERVED').length,
+      used: inventory.filter(i => i.status === 'USED').length,
+      expired: inventory.filter(i => i.status === 'EXPIRED').length,
+    }
 
-  // Map hospital IDs to names
-  const hospitalMap = new Map(hospitals.map(h => [h.id, h.name]))
-
-  return (
-    <div className="admin-inventory-page">
-      <div className="admin-page-header">
-        <div className="admin-page-title-section">
-          <h1>Blood Inventory</h1>
-          <p>Manage blood stock levels and unit tracking</p>
-        </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-secondary">Add Unit</button>
-        </div>
-      </div>
-
-      {/* Overview Stats */}
-      <div className="admin-stats-grid">
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Available Units</div>
-          <div className="admin-stat-value" style={{ color: '#4ade80' }}>
-            {totalAvailable}
+    return (
+      <div className="admin-page">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: '1.5rem',
+          }}
+        >
+          <div className="admin-page-header">
+            <h1>Blood Inventory</h1>
+            <p>Monitor available blood units, usage, reservations and expiry</p>
           </div>
-          <div className="admin-stat-subtext">Ready for use</div>
+          <button className="admin-btn admin-btn-primary">
+            <Plus size={18} /> Add Stock
+          </button>
         </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Reserved Units</div>
-          <div className="admin-stat-value" style={{ color: '#f97316' }}>
-            {totalReserved}
-          </div>
-          <div className="admin-stat-subtext">Allocated</div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Used Units</div>
-          <div className="admin-stat-value" style={{ color: '#06b6d4' }}>
-            {totalUsed}
-          </div>
-          <div className="admin-stat-subtext">Utilized</div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">Expired Units</div>
-          <div className="admin-stat-value" style={{ color: '#ef4444' }}>
-            {totalExpired}
-          </div>
-          <div className="admin-stat-subtext">Inactive</div>
-        </div>
-      </div>
 
-      {/* Blood Group Analysis */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Inventory by Blood Group</h2>
+        <div className="admin-stats-grid">
+          <div className="admin-stat-card">
+            <div className="stat-label">Total Units</div>
+            <div className="stat-value">{stats.total}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Available</div>
+            <div className="stat-value" style={{ color: '#10b981' }}>{stats.available}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Reserved</div>
+            <div className="stat-value" style={{ color: '#f59e0b' }}>{stats.reserved}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Used</div>
+            <div className="stat-value" style={{ color: '#6b7280' }}>{stats.used}</div>
+          </div>
+          <div className="admin-stat-card">
+            <div className="stat-label">Expired</div>
+            <div className="stat-value" style={{ color: '#ef4444' }}>{stats.expired}</div>
+          </div>
         </div>
-        <div className="admin-blood-group-grid">
-          {statsByBloodGroup.map(stat => (
-            <div key={stat.bloodGroup} className="admin-blood-group-card">
-              <div className="admin-bg-title">{stat.bloodGroup}</div>
-              <div className="admin-bg-stats">
-                <div className="admin-bg-stat-row">
-                  <span className="admin-bg-label">Available:</span>
-                  <span className="admin-bg-value" style={{ color: '#4ade80' }}>
-                    {stat.available}
-                  </span>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+            gap: '1rem',
+            marginBottom: '2rem',
+          }}
+        >
+          {bloodGroups.map(group => {
+            const units = inventory.filter(i => i.bloodGroup === group)
+            return (
+              <div
+                key={group}
+                style={{
+                  padding: '1.5rem',
+                  border: '1px solid var(--admin-border)',
+                  borderRadius: '0.5rem',
+                  backgroundColor: 'var(--admin-surface)',
+                  textAlign: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '1.5rem',
+                    fontWeight: 700,
+                    color: '#dc2626',
+                    marginBottom: '0.5rem',
+                  }}
+                >
+                  {group}
                 </div>
-                <div className="admin-bg-stat-row">
-                  <span className="admin-bg-label">Reserved:</span>
-                  <span className="admin-bg-value" style={{ color: '#f97316' }}>
-                    {stat.reserved}
-                  </span>
-                </div>
-                <div className="admin-bg-stat-row">
-                  <span className="admin-bg-label">Used:</span>
-                  <span className="admin-bg-value" style={{ color: '#06b6d4' }}>
-                    {stat.used}
-                  </span>
-                </div>
-                <div className="admin-bg-stat-row">
-                  <span className="admin-bg-label">Expired:</span>
-                  <span className="admin-bg-value" style={{ color: '#ef4444' }}>
-                    {stat.expired}
-                  </span>
+                <div style={{ fontSize: '0.875rem', color: 'var(--admin-text-secondary)' }}>
+                  {units.length} unit{units.length !== 1 ? 's' : ''}
                 </div>
               </div>
-              <div className="admin-bg-total">Total: {stat.total}</div>
-            </div>
-          ))}
+            )
+          })}
         </div>
-      </div>
 
-      {/* Component Type Analysis */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Inventory by Component Type</h2>
+        <div className="admin-filters">
+          <select
+            defaultValue={bloodGroup}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-surface)',
+            }}
+          >
+            <option value="all">All Blood Groups</option>
+            {bloodGroups.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select
+            defaultValue={statusFilter}
+            style={{
+              padding: '0.5rem 1rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              cursor: 'pointer',
+              backgroundColor: 'var(--admin-surface)',
+            }}
+          >
+            <option value="all">All Status</option>
+            <option value="AVAILABLE">Available</option>
+            <option value="RESERVED">Reserved</option>
+            <option value="USED">Used</option>
+            <option value="EXPIRED">Expired</option>
+          </select>
         </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Component Type</th>
-              <th>Available</th>
-              <th>Reserved</th>
-              <th>Used</th>
-              <th>Expired</th>
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {statsByComponent.map(stat => (
-              <tr key={stat.componentType} className="admin-table-row">
-                <td className="admin-table-cell">{stat.componentType}</td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-success">{stat.available}</span>
-                </td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-warning">{stat.reserved}</span>
-                </td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-info">{stat.used}</span>
-                </td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-danger">{stat.expired}</span>
-                </td>
-                <td className="admin-table-cell font-semibold">{stat.total}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
 
-      {/* Recent Units */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Recent Inventory Additions</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Unit ID</th>
-              <th>Blood Group</th>
-              <th>Component</th>
-              <th>Collection Date</th>
-              <th>Expiry Date</th>
-              <th>Status</th>
-              <th>Hospital</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {recentUnits.map(unit => {
-              const statusColor =
-                unit.status === 'AVAILABLE'
-                  ? '#4ade80'
-                  : unit.status === 'RESERVED'
-                    ? '#f97316'
-                    : unit.status === 'USED'
-                      ? '#06b6d4'
-                      : '#ef4444'
-
-              return (
-                <tr key={unit.id} className="admin-table-row">
-                  <td className="admin-table-cell font-mono text-sm">{unit.unitIdentifier}</td>
-                  <td className="admin-table-cell">{unit.bloodGroup}</td>
-                  <td className="admin-table-cell">{unit.componentType}</td>
-                  <td className="admin-table-cell">{unit.collectionDate}</td>
-                  <td className="admin-table-cell">{unit.expiryDate}</td>
-                  <td className="admin-table-cell">
-                    <span
-                      className="admin-badge"
-                      style={{
-                        backgroundColor: `${statusColor}20`,
-                        color: statusColor,
-                      }}
-                    >
-                      {unit.status}
-                    </span>
-                  </td>
-                  <td className="admin-table-cell">
-                    {unit.hospitalId ? hospitalMap.get(unit.hospitalId) || 'Unknown' : '—'}
-                  </td>
+        <div className="admin-table-container">
+          {inventory.length > 0 ? (
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Unit ID</th>
+                  <th>Blood Group</th>
+                  <th>Collection Date</th>
+                  <th>Expiry Date</th>
+                  <th>Hospital</th>
+                  <th>Status</th>
+                  <th>Actions</th>
                 </tr>
-              )
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {inventory.map((unit) => (
+                  <tr key={unit.id}>
+                    <td style={{ fontWeight: 500, fontFamily: 'monospace', fontSize: '0.875rem' }}>{unit.unitIdentifier}</td>
+                    <td style={{ fontWeight: 600, color: '#dc2626' }}>{unit.bloodGroup}</td>
+                    <td style={{ fontSize: '0.875rem' }}>{new Date(unit.collectionDate).toLocaleDateString()}</td>
+                    <td style={{ fontSize: '0.875rem' }}>{new Date(unit.expiryDate).toLocaleDateString()}</td>
+                    <td style={{ fontSize: '0.875rem' }}>{unit.collectionCentre || '-'}</td>
+                    <td>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '0.25rem 0.5rem',
+                          backgroundColor: unit.status === 'AVAILABLE' ? 'rgba(16, 185, 129, 0.1)' : unit.status === 'EXPIRED' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(107, 114, 128, 0.1)',
+                          color: unit.status === 'AVAILABLE' ? '#065f46' : unit.status === 'EXPIRED' ? '#7f1d1d' : '#374151',
+                          borderRadius: '0.25rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                        }}
+                      >
+                        {unit.status}
+                      </span>
+                    </td>
+                    <td>
+                      <a href="#" style={{ color: '#3b82f6', fontSize: '0.875rem', textDecoration: 'none' }}>Edit</a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--admin-text-secondary)' }}>
+              <Droplet size={40} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
+              <p>No inventory units found</p>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  )
+    )
+  } catch (error) {
+    console.error('Inventory page error:', error)
+    return (
+      <div className="admin-page">
+        <div className="admin-page-header">
+          <h1>Blood Inventory</h1>
+          <p>Monitor available blood units, usage, reservations and expiry</p>
+        </div>
+        <div style={{ padding: '2rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: '0.5rem', color: '#7f1d1d' }}>
+          <p>Unable to load inventory. Database table may not be initialized yet.</p>
+        </div>
+      </div>
+    )
+  }
 }

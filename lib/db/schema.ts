@@ -62,10 +62,28 @@ export const supportTickets = pgTable('support_tickets', {
   id: text('id').primaryKey(),
   userId: text('userId').notNull(),
   email: text('email').notNull(),
+  memberName: text('memberName'),
   topic: text('topic').notNull(),
   message: text('message').notNull(),
-  status: text('status').notNull().default('OPEN'),
+  category: text('category').notNull().default('GENERAL'), // GENERAL, TECHNICAL, DONATION, URGENT
+  priority: text('priority').notNull().default('NORMAL'), // LOW, NORMAL, HIGH, URGENT
+  status: text('status').notNull().default('OPEN'), // OPEN, IN_PROGRESS, RESOLVED, CLOSED
+  assignedTo: text('assignedTo'), // admin user ID
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolvedAt', { withTimezone: true }),
+})
+
+export const supportReplies = pgTable('support_replies', {
+  id: text('id').primaryKey(),
+  ticketId: text('ticketId')
+    .notNull()
+    .references(() => supportTickets.id, { onDelete: 'cascade' }),
+  userId: text('userId').notNull(),
+  message: text('message').notNull(),
+  isAdmin: boolean('isAdmin').notNull().default(false),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
 })
 
 export const memberNotifications = pgTable('member_notifications', {
@@ -183,6 +201,9 @@ export const adminProfiles = pgTable('admin_profiles', {
 export const hospitalRecords = pgTable('hospital_records', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
+  registrationNumber: text('registrationNumber'),
+  hospitalType: text('hospitalType'), // GOVERNMENT, PRIVATE, NGO, TRUST, etc.
+  contactPerson: text('contactPerson'),
   address: text('address').notNull(),
   state: text('state').notNull(),
   city: text('city').notNull(),
@@ -190,7 +211,9 @@ export const hospitalRecords = pgTable('hospital_records', {
   contactNumber: text('contactNumber').notNull(),
   email: text('email').notNull(),
   bloodServices: text('bloodServices'), // JSON array
-  status: text('status').notNull().default('ACTIVE'),
+  operatingHours: text('operatingHours'), // e.g., "09:00-17:00"
+  verified: boolean('verified').notNull().default(false),
+  status: text('status').notNull().default('ACTIVE'), // ACTIVE, INACTIVE
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -217,13 +240,19 @@ export const donationCamps = pgTable('donation_camps', {
   startDate: timestamp('startDate', { withTimezone: true }).notNull(),
   endDate: timestamp('endDate', { withTimezone: true }).notNull(),
   venue: text('venue').notNull(),
+  address: text('address'),
+  state: text('state'),
+  pincode: text('pincode'),
   hospitalId: text('hospitalId').references(() => hospitalRecords.id, { onDelete: 'set null' }),
   city: text('city').notNull(),
   registrationCapacity: integer('registrationCapacity').notNull().default(0),
   status: text('status').notNull().default('PUBLISHED'), // DRAFT, PUBLISHED, CANCELLED, COMPLETED
+  image: text('image'), // Image URL
+  organizer: text('organizer'),
   createdBy: text('createdBy').notNull(),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp('completedAt', { withTimezone: true }),
 })
 
 export const campRegistrations = pgTable('camp_registrations', {

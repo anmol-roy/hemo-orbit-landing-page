@@ -1,298 +1,297 @@
-'use server'
+import { desc, eq, ilike, and, or } from 'drizzle-orm'
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { Search, ChevronRight, Building2, Plus, Shield, AlertCircle } from 'lucide-react'
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { hospitalRecords, inventoryUnits, bloodRequests } from '@/lib/db/schema'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
-import { desc, eq } from 'drizzle-orm'
+import { hospitalRecords } from '@/lib/db/schema'
 
-export default async function HospitalsPage() {
-  // Server-side auth check
+export const metadata = { title: 'Hospitals | Admin Dashboard | Hemo Orbit' }
+
+export default async function HospitalsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ search?: string; city?: string; state?: string; status?: string; verified?: string; type?: string }>
+}) {
   const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user || session.user.role !== 'ADMIN') {
-    redirect('/login')
-  }
-  if (!session.user.onboardingComplete) {
-    redirect('/onboarding')
-  }
+  if (!session?.user || session.user.role !== 'ADMIN') redirect('/login')
 
-  // Fetch all hospitals
-  const hospitals = await db
-    .select()
-    .from(hospitalRecords)
-    .orderBy(desc(hospitalRecords.createdAt))
+  const params = await searchParams
+  const search = params.search || ''
+  const city = params.city || ''
+  const state = params.state || ''
+  const status = params.status || 'all'
+  const verified = params.verified || 'all'
+  const type = params.type || 'all'
 
-  // Fetch inventory and requests for stats
-  const allInventory = await db
-    .select()
-    .from(inventoryUnits)
+  let hospitals: any[] = []
 
-  const allRequests = await db
-    .select()
-    .from(bloodRequests)
+  try {
+    const conditions: any[] = []
 
-  // Build hospital list with stats
-  const hospitalStats = hospitals.map(hospital => {
-    const inventory = allInventory.filter(i => i.hospitalId === hospital.id)
-    const requests = allRequests.filter(r => r.hospitalName === hospital.name)
-
-    const availableStock = inventory.filter(i => i.status === 'AVAILABLE').length
-    const reservedStock = inventory.filter(i => i.status === 'RESERVED').length
-    const pendingRequests = requests.filter(r => r.status === 'PENDING').length
-    const fulfilledRequests = requests.filter(r => r.status === 'FULFILLED').length
-
-    return {
-      ...hospital,
-      availableStock,
-      reservedStock,
-      totalStock: inventory.length,
-      pendingRequests,
-      fulfilledRequests,
-      totalRequests: requests.length,
-      bloodServices: hospital.bloodServices ? JSON.parse(hospital.bloodServices) : [],
+    if (search) {
+      conditions.push(
+        or(
+          ilike(hospitalRecords.name, `%${search}%`),
+          ilike(hospitalRecords.pincode, `%${search}%`)
+        )
+      )
     }
-  })
+    if (city) conditions.push(ilike(hospitalRecords.city, `%${city}%`))
+    if (state) conditions.push(ilike(hospitalRecords.state, `%${state}%`))
+    if (status !== 'all') conditions.push(eq(hospitalRecords.status, status))
+    if (verified !== 'all') conditions.push(eq(hospitalRecords.verified, verified === 'true'))
+    if (type !== 'all') conditions.push(eq(hospitalRecords.hospitalType, type))
 
-  // Statistics
-  const totalHospitals = hospitals.length
-  const activeHospitals = hospitalStats.filter(h => h.status === 'ACTIVE').length
-  const totalInventory = allInventory.length
-  const totalRequests = allRequests.length
+    hospitals = await db
+      .select()
+      .from(hospitalRecords)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(hospitalRecords.updatedAt))
+      .limit(100)
+  } catch (error) {
+    console.error('Error fetching hospitals:', error)
+  }
 
-  // Count by state
-  const hospitalsByState: Record<string, number> = {}
-  hospitals.forEach(h => {
-    hospitalsByState[h.state] = (hospitalsByState[h.state] || 0) + 1
-  })
+  const allHospitals = await db.select().from(hospitalRecords)
+  const stats = {
+    total: hospitals.length,
+    active: hospitals.filter(h => h.status === 'ACTIVE').length,
+    inactive: hospitals.filter(h => h.status === 'INACTIVE').length,
+    verified: hospitals.filter(h => h.verified).length,
+  }
 
-  const stateStats = Object.entries(hospitalsByState)
-    .map(([state, count]) => ({ state, count: count as number }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 10)
+  const getStatusColor = (status: string) => {
+    return status === 'ACTIVE'
+      ? { bg: 'rgba(16, 185, 129, 0.1)', text: '#065f46' }
+      : { bg: 'rgba(107, 114, 128, 0.1)', text: '#374151' }
+  }
 
   return (
-    <div className="admin-hospitals-page">
-      <div className="admin-page-header">
-        <div className="admin-page-title-section">
+    <div className="admin-page">
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '1.5rem',
+        }}
+      >
+        <div className="admin-page-header">
           <h1>Hospital Management</h1>
-          <p>Manage partner hospitals and their blood inventory</p>
+          <p>Manage registered hospitals and blood collection centres</p>
         </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-secondary">Add Hospital</button>
-          <button className="admin-btn admin-btn-secondary">Export List</button>
-        </div>
+        <a
+          href="/admin/hospitals/create"
+          className="admin-btn admin-btn-primary"
+          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', textDecoration: 'none' }}
+        >
+          <Plus size={18} /> Add Hospital
+        </a>
       </div>
 
-      {/* Overview Stats */}
       <div className="admin-stats-grid">
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Total Hospitals</div>
-          <div className="admin-stat-value">{totalHospitals}</div>
-          <div className="admin-stat-subtext">Partner hospitals</div>
+          <div className="stat-label">Total Hospitals</div>
+          <div className="stat-value">{stats.total}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Active Hospitals</div>
-          <div className="admin-stat-value" style={{ color: '#4ade80' }}>
-            {activeHospitals}
-          </div>
-          <div className="admin-stat-subtext">Currently operational</div>
+          <div className="stat-label">Active</div>
+          <div className="stat-value" style={{ color: '#10b981' }}>{stats.active}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Total Inventory</div>
-          <div className="admin-stat-value" style={{ color: '#06b6d4' }}>
-            {totalInventory}
-          </div>
-          <div className="admin-stat-subtext">Blood units stored</div>
+          <div className="stat-label">Inactive</div>
+          <div className="stat-value" style={{ color: '#6b7280' }}>{stats.inactive}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Blood Requests</div>
-          <div className="admin-stat-value" style={{ color: '#a855f7' }}>
-            {totalRequests}
-          </div>
-          <div className="admin-stat-subtext">Total requests</div>
+          <div className="stat-label">Verified</div>
+          <div className="stat-value" style={{ color: '#3b82f6' }}>{stats.verified}</div>
         </div>
       </div>
 
-      {/* Hospitals by State */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Hospitals by State (Top 10)</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>State</th>
-              <th>Number of Hospitals</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {stateStats.map((stat, idx) => (
-              <tr key={stat.state} className="admin-table-row">
-                <td className="admin-table-cell font-semibold">{stat.state}</td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-info">{stat.count}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Hospital Directory */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Hospital Directory</h2>
+      <div className="admin-filters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem' }}>
+        <div style={{ position: 'relative' }}>
           <input
             type="text"
-            placeholder="Search hospitals..."
-            className="admin-search-input"
+            placeholder="Search name or PIN..."
+            defaultValue={search}
+            style={{
+              width: '100%',
+              padding: '0.5rem 1rem 0.5rem 2.5rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+            }}
           />
+          <Search size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', opacity: 0.5 }} />
         </div>
+        <input
+          type="text"
+          placeholder="City..."
+          defaultValue={city}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+          }}
+        />
+        <input
+          type="text"
+          placeholder="State..."
+          defaultValue={state}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+          }}
+        />
+        <select
+          defaultValue={status}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Status</option>
+          <option value="ACTIVE">Active</option>
+          <option value="INACTIVE">Inactive</option>
+        </select>
+        <select
+          defaultValue={verified}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Verification</option>
+          <option value="true">Verified</option>
+          <option value="false">Unverified</option>
+        </select>
+        <select
+          defaultValue={type}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Types</option>
+          <option value="GOVERNMENT">Government</option>
+          <option value="PRIVATE">Private</option>
+          <option value="NGO">NGO</option>
+          <option value="TRUST">Trust</option>
+        </select>
+      </div>
 
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Hospital Name</th>
-              <th>Location</th>
-              <th>Contact</th>
-              <th>Inventory</th>
-              <th>Requests</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {hospitalStats.slice(0, 50).map(hospital => (
-              <tr key={hospital.id} className="admin-table-row">
-                <td className="admin-table-cell font-semibold">{hospital.name}</td>
-                <td className="admin-table-cell text-sm">
-                  {hospital.city}, {hospital.state} {hospital.pincode}
-                </td>
-                <td className="admin-table-cell text-sm">
-                  <div>{hospital.contactNumber}</div>
-                  <div style={{ color: '#64748b', fontSize: '0.875rem' }}>{hospital.email}</div>
-                </td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-info">{hospital.totalStock}</span>
-                  <span className="admin-badge-success">{hospital.availableStock} avail</span>
-                </td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-warning">{hospital.pendingRequests} pending</span>
-                  <span className="admin-badge-success">{hospital.fulfilledRequests} done</span>
-                </td>
-                <td className="admin-table-cell">
-                  <span
-                    className="admin-badge"
-                    style={{
-                      backgroundColor: hospital.status === 'ACTIVE' ? '#4ade8020' : '#f1f5f920',
-                      color: hospital.status === 'ACTIVE' ? '#4ade80' : '#64748b',
-                    }}
-                  >
-                    {hospital.status}
-                  </span>
-                </td>
+      <div className="admin-table-container">
+        {hospitals.length > 0 ? (
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Hospital Name</th>
+                <th>Type</th>
+                <th>City</th>
+                <th>State</th>
+                <th>Contact</th>
+                <th>Verified</th>
+                <th>Status</th>
+                <th>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {hospitalStats.length > 50 && (
-          <div className="admin-pagination">
-            <p>Showing 50 of {hospitalStats.length} hospitals</p>
+            </thead>
+            <tbody>
+              {hospitals.map((hospital) => {
+                const statusColor = getStatusColor(hospital.status)
+                return (
+                  <tr key={hospital.id}>
+                    <td style={{ fontWeight: 500 }}>{hospital.name}</td>
+                    <td style={{ fontSize: '0.875rem' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '0.25rem 0.75rem',
+                          backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                          color: '#1e40af',
+                          borderRadius: '0.25rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                        }}
+                      >
+                        {hospital.hospitalType || 'N/A'}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.875rem' }}>{hospital.city}</td>
+                    <td style={{ fontSize: '0.875rem' }}>{hospital.state}</td>
+                    <td style={{ fontSize: '0.875rem' }}>
+                      <a href={`mailto:${hospital.email}`} style={{ color: '#3b82f6', textDecoration: 'none' }}>
+                        {hospital.contactNumber}
+                      </a>
+                    </td>
+                    <td>
+                      {hospital.verified ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#10b981', fontSize: '0.875rem' }}>
+                          <Shield size={14} /> Verified
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#f59e0b', fontSize: '0.875rem' }}>
+                          <AlertCircle size={14} /> Pending
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '0.25rem 0.75rem',
+                          backgroundColor: statusColor.bg,
+                          color: statusColor.text,
+                          borderRadius: '0.25rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {hospital.status}
+                      </span>
+                    </td>
+                    <td>
+                      <a
+                        href={`/admin/hospitals/${hospital.id}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          color: '#3b82f6',
+                          fontSize: '0.875rem',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        View <ChevronRight size={14} />
+                      </a>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--admin-text-secondary)' }}>
+            <Building2 size={40} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
+            <p>No hospitals found</p>
           </div>
         )}
-      </div>
-
-      {/* Top Hospitals by Activity */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Top Hospitals by Activity</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Rank</th>
-              <th>Hospital</th>
-              <th>Inventory Units</th>
-              <th>Pending Requests</th>
-              <th>Fulfilled Requests</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {hospitalStats
-              .sort((a, b) => b.totalRequests - a.totalRequests || b.totalStock - a.totalStock)
-              .slice(0, 15)
-              .map((hospital, idx) => (
-                <tr key={hospital.id} className="admin-table-row">
-                  <td className="admin-table-cell font-bold" style={{ color: '#a855f7' }}>
-                    #{idx + 1}
-                  </td>
-                  <td className="admin-table-cell font-semibold">{hospital.name}</td>
-                  <td className="admin-table-cell">
-                    <span className="admin-badge-info">{hospital.totalStock}</span>
-                  </td>
-                  <td className="admin-table-cell">
-                    <span className="admin-badge-warning">{hospital.pendingRequests}</span>
-                  </td>
-                  <td className="admin-table-cell">
-                    <span className="admin-badge-success">{hospital.fulfilledRequests}</span>
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Hospital Details */}
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Detailed Hospital Information</h2>
-        </div>
-        <div className="admin-hospital-details-grid">
-          {hospitalStats.slice(0, 6).map(hospital => (
-            <div key={hospital.id} className="admin-hospital-card">
-              <div className="admin-hospital-name">{hospital.name}</div>
-              <div className="admin-hospital-info">
-                <div className="admin-hospital-row">
-                  <span className="admin-hospital-label">Address:</span>
-                  <span className="admin-hospital-value">
-                    {hospital.address}, {hospital.city}, {hospital.state}
-                  </span>
-                </div>
-                <div className="admin-hospital-row">
-                  <span className="admin-hospital-label">Contact:</span>
-                  <span className="admin-hospital-value">{hospital.contactNumber}</span>
-                </div>
-                <div className="admin-hospital-row">
-                  <span className="admin-hospital-label">Email:</span>
-                  <span className="admin-hospital-value">{hospital.email}</span>
-                </div>
-                <div className="admin-hospital-row">
-                  <span className="admin-hospital-label">Status:</span>
-                  <span
-                    className="admin-badge"
-                    style={{
-                      backgroundColor: hospital.status === 'ACTIVE' ? '#4ade8020' : '#f1f5f920',
-                      color: hospital.status === 'ACTIVE' ? '#4ade80' : '#64748b',
-                    }}
-                  >
-                    {hospital.status}
-                  </span>
-                </div>
-              </div>
-              <div className="admin-hospital-stats">
-                <div className="admin-hospital-stat">
-                  <div className="admin-hospital-stat-label">Inventory</div>
-                  <div className="admin-hospital-stat-value">{hospital.totalStock}</div>
-                </div>
-                <div className="admin-hospital-stat">
-                  <div className="admin-hospital-stat-label">Requests</div>
-                  <div className="admin-hospital-stat-value">{hospital.totalRequests}</div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
       </div>
     </div>
   )

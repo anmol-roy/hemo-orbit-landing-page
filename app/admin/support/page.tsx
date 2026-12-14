@@ -1,251 +1,376 @@
-'use server'
+import { desc, eq, ilike, and, or } from 'drizzle-orm'
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { Search, ChevronRight, MessageSquare, AlertCircle, Clock, CheckCircle, Filter, Plus } from 'lucide-react'
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { supportTickets, user } from '@/lib/db/schema'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
-import { desc } from 'drizzle-orm'
 
-export default async function SupportPage() {
+export const metadata = { title: 'Support Tickets | Admin Dashboard | Hemo Orbit' }
+
+export default async function SupportPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ search?: string; status?: string; priority?: string; category?: string }>
+}) {
+  // Server-side admin authorization
   const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user || session.user.role !== 'ADMIN') {
-    redirect('/login')
-  }
-  if (!session.user.onboardingComplete) {
-    redirect('/onboarding')
+  if (!session?.user || session.user.role !== 'ADMIN') redirect('/login')
+
+  const params = await searchParams
+  const search = params.search || ''
+  const statusFilter = params.status || 'all'
+  const priorityFilter = params.priority || 'all'
+  const categoryFilter = params.category || 'all'
+
+  // Build where conditions
+  const conditions: any[] = []
+
+  if (search) {
+    conditions.push(
+      or(
+        ilike(supportTickets.id, `%${search}%`),
+        ilike(supportTickets.email, `%${search}%`),
+        ilike(supportTickets.memberName || '', `%${search}%`),
+        ilike(supportTickets.topic, `%${search}%`)
+      )
+    )
   }
 
+  if (statusFilter !== 'all') {
+    conditions.push(eq(supportTickets.status, statusFilter))
+  }
+
+  if (priorityFilter !== 'all') {
+    conditions.push(eq(supportTickets.priority, priorityFilter))
+  }
+
+  if (categoryFilter !== 'all') {
+    conditions.push(eq(supportTickets.category, categoryFilter))
+  }
+
+  // Fetch tickets
   const tickets = await db
     .select()
     .from(supportTickets)
-    .orderBy(desc(supportTickets.createdAt))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(desc(supportTickets.updatedAt))
+    .limit(100)
 
-  const allUsers = await db.select().from(user)
-  const userMap = new Map(allUsers.map(u => [u.id, u]))
-
+  // Calculate statistics
+  const allTickets = await db.select().from(supportTickets)
   const stats = {
-    total: tickets.length,
-    open: tickets.filter(t => t.status === 'OPEN').length,
-    inProgress: tickets.filter(t => t.status === 'IN_PROGRESS').length,
-    resolved: tickets.filter(t => t.status === 'RESOLVED').length,
-    closed: tickets.filter(t => t.status === 'CLOSED').length,
+    total: allTickets.length,
+    open: allTickets.filter(t => t.status === 'OPEN').length,
+    inProgress: allTickets.filter(t => t.status === 'IN_PROGRESS').length,
+    resolved: allTickets.filter(t => t.status === 'RESOLVED').length,
+    high: allTickets.filter(t => t.priority === 'HIGH' || t.priority === 'URGENT').length,
   }
 
-  const topicStats: Record<string, number> = {}
-  tickets.forEach(t => {
-    topicStats[t.topic] = (topicStats[t.topic] || 0) + 1
-  })
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'OPEN':
+        return <AlertCircle size={16} style={{ color: '#ef4444' }} />
+      case 'IN_PROGRESS':
+        return <Clock size={16} style={{ color: '#f59e0b' }} />
+      case 'RESOLVED':
+        return <CheckCircle size={16} style={{ color: '#10b981' }} />
+      case 'CLOSED':
+        return <CheckCircle size={16} style={{ color: '#6b7280' }} />
+      default:
+        return null
+    }
+  }
 
-  const topicArray = Object.entries(topicStats)
-    .map(([topic, count]) => ({ topic, count: count as number }))
-    .sort((a, b) => b.count - a.count)
+  const getPriorityColor = (priority: string) => {
+    switch (priority) {
+      case 'URGENT':
+        return '#dc2626'
+      case 'HIGH':
+        return '#f59e0b'
+      case 'NORMAL':
+        return '#3b82f6'
+      case 'LOW':
+        return '#6b7280'
+      default:
+        return '#3b82f6'
+    }
+  }
 
-  const avgResolutionTime = tickets.length > 0
-    ? Math.round(
-        tickets
-          .filter(t => t.status === 'RESOLVED' || t.status === 'CLOSED')
-          .reduce((sum) => sum + 5, 0) / (stats.resolved + stats.closed)
-      )
-    : 0
-
-  const openTickets = tickets.filter(t => t.status === 'OPEN' || t.status === 'IN_PROGRESS')
-  const resolvedTickets = tickets.filter(t => t.status === 'RESOLVED' || t.status === 'CLOSED')
+  const getCategoryColor = (category: string) => {
+    switch (category) {
+      case 'URGENT':
+        return 'rgba(220, 38, 38, 0.1)'
+      case 'TECHNICAL':
+        return 'rgba(59, 130, 246, 0.1)'
+      case 'DONATION':
+        return 'rgba(16, 185, 129, 0.1)'
+      case 'GENERAL':
+        return 'rgba(107, 114, 128, 0.1)'
+      default:
+        return 'rgba(107, 114, 128, 0.1)'
+    }
+  }
 
   return (
-    <div className="admin-support-page">
-      <div className="admin-page-header">
-        <div className="admin-page-title-section">
-          <h1>Support Tickets</h1>
-          <p>Manage member support requests and inquiries</p>
+    <div className="admin-page">
+      {/* Header */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '1.5rem',
+        }}
+      >
+        <div className="admin-page-header">
+          <h1>Support & Helpdesk</h1>
+          <p>Manage member support requests, resolve issues and track communication</p>
         </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-secondary">View Analytics</button>
-          <button className="admin-btn admin-btn-secondary">Export Report</button>
-        </div>
+        <button
+          className="admin-btn admin-btn-primary"
+          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+        >
+          <Plus size={18} /> New Ticket
+        </button>
       </div>
 
+      {/* Summary Cards */}
       <div className="admin-stats-grid">
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Total Tickets</div>
-          <div className="admin-stat-value">{stats.total}</div>
-          <div className="admin-stat-subtext">All time</div>
+          <div className="stat-label">Total Tickets</div>
+          <div className="stat-value">{stats.total}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Open Tickets</div>
-          <div className="admin-stat-value" style={{ color: '#f97316' }}>
-            {stats.open + stats.inProgress}
-          </div>
-          <div className="admin-stat-subtext">Need attention</div>
+          <div className="stat-label">Open</div>
+          <div className="stat-value" style={{ color: '#ef4444' }}>{stats.open}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Resolved</div>
-          <div className="admin-stat-value" style={{ color: '#4ade80' }}>
-            {stats.resolved + stats.closed}
-          </div>
-          <div className="admin-stat-subtext">Completed</div>
+          <div className="stat-label">In Progress</div>
+          <div className="stat-value" style={{ color: '#f59e0b' }}>{stats.inProgress}</div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">Avg Resolution Time</div>
-          <div className="admin-stat-value" style={{ color: '#06b6d4' }}>
-            {avgResolutionTime}h
-          </div>
-          <div className="admin-stat-subtext">Hours to resolve</div>
+          <div className="stat-label">Resolved</div>
+          <div className="stat-value" style={{ color: '#10b981' }}>{stats.resolved}</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="stat-label">High Priority</div>
+          <div className="stat-value" style={{ color: '#dc2626' }}>{stats.high}</div>
         </div>
       </div>
 
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Ticket Status Overview</h2>
+      {/* Filters */}
+      <div className="admin-filters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+        <div style={{ position: 'relative' }}>
+          <input
+            type="text"
+            placeholder="Search tickets..."
+            defaultValue={search}
+            style={{
+              width: '100%',
+              padding: '0.5rem 1rem 0.5rem 2.5rem',
+              border: '1px solid var(--admin-border)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+            }}
+          />
+          <Search
+            size={16}
+            style={{
+              position: 'absolute',
+              left: '0.75rem',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              opacity: 0.5,
+            }}
+          />
         </div>
-        <div className="admin-status-grid">
-          <div className="admin-status-card">
-            <div className="admin-status-label">Open</div>
-            <div className="admin-status-value" style={{ color: '#f97316' }}>
-              {stats.open}
-            </div>
-          </div>
-          <div className="admin-status-card">
-            <div className="admin-status-label">In Progress</div>
-            <div className="admin-status-value" style={{ color: '#06b6d4' }}>
-              {stats.inProgress}
-            </div>
-          </div>
-          <div className="admin-status-card">
-            <div className="admin-status-label">Resolved</div>
-            <div className="admin-status-value" style={{ color: '#4ade80' }}>
-              {stats.resolved}
-            </div>
-          </div>
-          <div className="admin-status-card">
-            <div className="admin-status-label">Closed</div>
-            <div className="admin-status-value" style={{ color: '#94a3b8' }}>
-              {stats.closed}
-            </div>
-          </div>
-        </div>
+
+        <select
+          defaultValue={statusFilter}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Status</option>
+          <option value="OPEN">Open</option>
+          <option value="IN_PROGRESS">In Progress</option>
+          <option value="RESOLVED">Resolved</option>
+          <option value="CLOSED">Closed</option>
+        </select>
+
+        <select
+          defaultValue={priorityFilter}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Priorities</option>
+          <option value="URGENT">Urgent</option>
+          <option value="HIGH">High</option>
+          <option value="NORMAL">Normal</option>
+          <option value="LOW">Low</option>
+        </select>
+
+        <select
+          defaultValue={categoryFilter}
+          style={{
+            padding: '0.5rem 1rem',
+            border: '1px solid var(--admin-border)',
+            borderRadius: '0.5rem',
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            backgroundColor: 'var(--admin-surface)',
+          }}
+        >
+          <option value="all">All Categories</option>
+          <option value="GENERAL">General</option>
+          <option value="TECHNICAL">Technical</option>
+          <option value="DONATION">Donation</option>
+          <option value="URGENT">Urgent</option>
+        </select>
       </div>
 
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Top Issues</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Topic</th>
-              <th>Count</th>
-              <th>Percentage</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {topicArray.slice(0, 10).map(item => (
-              <tr key={item.topic} className="admin-table-row">
-                <td className="admin-table-cell font-semibold">{item.topic}</td>
-                <td className="admin-table-cell">
-                  <span className="admin-badge-info">{item.count}</span>
-                </td>
-                <td className="admin-table-cell">
-                  {tickets.length > 0
-                    ? Math.round((item.count / tickets.length) * 100)
-                    : 0}
-                  %
-                </td>
+      {/* Tickets Table */}
+      <div className="admin-table-container">
+        {tickets.length > 0 ? (
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Ticket ID</th>
+                <th>Member</th>
+                <th>Topic</th>
+                <th>Category</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Updated</th>
+                <th>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Open & In-Progress Tickets</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>ID</th>
-              <th>Member</th>
-              <th>Topic</th>
-              <th>Message</th>
-              <th>Status</th>
-              <th>Created</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {openTickets.slice(0, 25).map(ticket => {
-              const member = userMap.get(ticket.userId)
-
-              return (
-                <tr key={ticket.id} className="admin-table-row">
-                  <td className="admin-table-cell font-mono text-sm">{ticket.id.slice(0, 8)}</td>
-                  <td className="admin-table-cell font-semibold">{member?.name || '—'}</td>
-                  <td className="admin-table-cell">{ticket.topic}</td>
-                  <td className="admin-table-cell text-sm truncate max-w-xs">
-                    {ticket.message.slice(0, 50)}...
+            </thead>
+            <tbody>
+              {tickets.map((ticket) => (
+                <tr key={ticket.id}>
+                  <td style={{ fontWeight: 500, fontFamily: 'monospace', fontSize: '0.875rem' }}>
+                    {ticket.id.substring(0, 8)}
                   </td>
-                  <td className="admin-table-cell">
+                  <td style={{ fontSize: '0.875rem' }}>{ticket.memberName || ticket.email}</td>
+                  <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     <span
-                      className="admin-badge"
                       style={{
-                        backgroundColor:
-                          ticket.status === 'IN_PROGRESS' ? '#f9731620' : '#ef444420',
-                        color: ticket.status === 'IN_PROGRESS' ? '#f97316' : '#ef4444',
+                        display: 'inline-block',
+                        padding: '0.25rem 0.75rem',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        color: '#1e40af',
+                        borderRadius: '0.25rem',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
                       }}
+                      title={ticket.topic}
                     >
-                      {ticket.status}
+                      {ticket.topic}
                     </span>
                   </td>
-                  <td className="admin-table-cell text-sm">
-                    {new Date(ticket.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="admin-content-section">
-        <div className="admin-section-header">
-          <h2>Recently Resolved</h2>
-        </div>
-        <table className="admin-table">
-          <thead className="admin-table-head">
-            <tr>
-              <th>Member</th>
-              <th>Topic</th>
-              <th>Status</th>
-              <th>Created</th>
-            </tr>
-          </thead>
-          <tbody className="admin-table-body">
-            {resolvedTickets.slice(0, 20).map(ticket => {
-              const member = userMap.get(ticket.userId)
-
-              return (
-                <tr key={ticket.id} className="admin-table-row">
-                  <td className="admin-table-cell font-semibold">{member?.name || '—'}</td>
-                  <td className="admin-table-cell">{ticket.topic}</td>
-                  <td className="admin-table-cell">
+                  <td>
                     <span
-                      className="admin-badge"
                       style={{
-                        backgroundColor: '#4ade8020',
-                        color: '#4ade80',
+                        display: 'inline-block',
+                        padding: '0.25rem 0.75rem',
+                        backgroundColor: getCategoryColor(ticket.category),
+                        borderRadius: '0.25rem',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
                       }}
                     >
-                      {ticket.status}
+                      {ticket.category}
                     </span>
                   </td>
-                  <td className="admin-table-cell text-sm">
+                  <td>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '0.25rem 0.75rem',
+                        backgroundColor: `${getPriorityColor(ticket.priority)}20`,
+                        color: getPriorityColor(ticket.priority),
+                        borderRadius: '0.25rem',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {ticket.priority}
+                    </span>
+                  </td>
+                  <td>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        fontSize: '0.875rem',
+                      }}
+                    >
+                      {getStatusIcon(ticket.status)}
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '0.25rem 0.5rem',
+                          borderRadius: '0.25rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                        }}
+                      >
+                        {ticket.status}
+                      </span>
+                    </div>
+                  </td>
+                  <td style={{ fontSize: '0.875rem', color: 'var(--admin-text-secondary)', whiteSpace: 'nowrap' }}>
                     {new Date(ticket.createdAt).toLocaleDateString()}
                   </td>
+                  <td style={{ fontSize: '0.875rem', color: 'var(--admin-text-secondary)', whiteSpace: 'nowrap' }}>
+                    {new Date(ticket.updatedAt).toLocaleDateString()}
+                  </td>
+                  <td>
+                    <a
+                      href={`/admin/support/${ticket.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        color: '#3b82f6',
+                        fontSize: '0.875rem',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      View <ChevronRight size={14} />
+                    </a>
+                  </td>
                 </tr>
-              )
-            })}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div
+            style={{
+              padding: '2rem',
+              textAlign: 'center',
+              color: 'var(--admin-text-secondary)',
+            }}
+          >
+            <MessageSquare size={40} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
+            <p>No support tickets found</p>
+          </div>
+        )}
       </div>
     </div>
   )

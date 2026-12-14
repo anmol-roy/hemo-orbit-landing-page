@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter, usePathname } from 'next/navigation'
-import { Bell, Search } from 'lucide-react'
+import { Bell, Search, LogOut } from 'lucide-react'
 import { useState } from 'react'
 
 interface AdminHeaderProps {
@@ -31,7 +31,7 @@ export function AdminHeader({ admin }: AdminHeaderProps) {
   const pathname = usePathname()
   const router = useRouter()
   const [searchQuery, setSearchQuery] = useState('')
-  const [notificationCount] = useState(3) // Placeholder
+  const [notificationCount] = useState(3)
 
   const pageTitle = BREADCRUMB_NAMES[pathname] || 'Dashboard'
   const isHome = pathname === '/admin'
@@ -39,7 +39,6 @@ export function AdminHeader({ admin }: AdminHeaderProps) {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     if (searchQuery.trim()) {
-      // Global search functionality can be implemented later
       console.log('Search:', searchQuery)
     }
   }
@@ -67,27 +66,32 @@ export function AdminHeader({ admin }: AdminHeaderProps) {
       <div className="admin-header-right">
         {/* Global Search */}
         <form className="admin-header-search" onSubmit={handleSearch}>
+          <Search size={16} />
           <input
             type="text"
-            placeholder="Search members, requests, hospitals..."
+            placeholder="Search members, requests..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search"
           />
-          <Search size={16} style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', opacity: 0.5 }} />
         </form>
 
         {/* Notifications */}
-        <div className="admin-header-notification">
+        <button
+          className="admin-header-notification"
+          aria-label="Notifications"
+          type="button"
+        >
           <Bell size={20} />
-          {notificationCount > 0 && <span className="admin-header-notification-badge">{notificationCount}</span>}
-        </div>
+          {notificationCount > 0 && (
+            <span className="admin-header-notification-badge">{notificationCount}</span>
+          )}
+        </button>
 
         {/* Profile */}
         <div className="admin-header-profile">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div className="admin-header-profile-avatar">{adminInitials}</div>
-            <span style={{ fontSize: '0.875rem' }}>{admin.name.split(' ')[0]}</span>
-          </div>
+          <div className="admin-header-profile-avatar">{adminInitials}</div>
+          <span>{admin.name.split(' ')[0]}</span>
         </div>
       </div>
     </header>

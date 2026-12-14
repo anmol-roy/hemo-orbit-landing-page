@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react'
 import { ArrowRight, Lock, Mail, Phone } from 'lucide-react'
 import { AuthFeedback, PasswordField, SubmitButton, TextField } from './auth-fields'
 import { authClient } from '@/lib/auth-client'
+import { setAdminRole } from '@/app/admin/set-admin-role'
 
 export function AdminRegisterForm() {
   const router = useRouter()
@@ -71,13 +72,20 @@ export function AdminRegisterForm() {
         return
       }
 
-      // After successful signup, they need to contact an admin to set role
-      setSuccess(
-        'Admin registration created! Please contact the system administrator to activate your admin privileges.',
-      )
+      // Set admin role in database
+      const roleResult = await setAdminRole(formData.email)
+      if (roleResult.error) {
+        setError('Account created but failed to set admin role. Please contact support.')
+        setPending(false)
+        return
+      }
+
+      // Automatically sign in and redirect to admin dashboard
+      setSuccess('Admin account created! Redirecting to dashboard...')
       setTimeout(() => {
-        router.replace('/login')
-      }, 3000)
+        router.replace('/admin')
+        router.refresh()
+      }, 1500)
     } catch (err) {
       setError('An unexpected error occurred. Please try again.')
       setPending(false)

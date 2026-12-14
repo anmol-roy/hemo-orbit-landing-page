@@ -1,0 +1,267 @@
+═══════════════════════════════════════════════════════════════════════════════
+                   HEMO ORBIT - API ENDPOINTS COMPLETE LIST
+═══════════════════════════════════════════════════════════════════════════════
+
+BASE URL: http://localhost:3000/api
+
+───────────────────────────────────────────────────────────────────────────────
+1. AUTHENTICATION (Better Auth)
+───────────────────────────────────────────────────────────────────────────────
+
+   POST   /api/auth/[...all]
+   GET    /api/auth/[...all]
+   
+   Purpose: Handle all auth operations
+   Routes Included:
+   - /api/auth/sign-in
+   - /api/auth/sign-up
+   - /api/auth/sign-out
+   - /api/auth/verify-email
+   - /api/auth/reset-password
+   - /api/auth/change-password
+   - /api/auth/forgot-password
+   
+   Auth Required: No (for sign-up/sign-in), Yes for others
+
+───────────────────────────────────────────────────────────────────────────────
+2. BLOOD REQUESTS
+───────────────────────────────────────────────────────────────────────────────
+
+   GET    /api/requests
+   │
+   ├─ Purpose: Get blood requests
+   ├─ Auth Required: ✅ YES
+   ├─ Admin: Returns ALL requests with emergency status
+   ├─ Member: Returns own requests only
+   └─ Response: { requests: [], count: int }
+
+───────────────────────────────────────────────────────────────────────────────
+
+   POST   /api/requests/:id/fulfill
+   │
+   ├─ Purpose: Mark blood request as fulfilled
+   ├─ Auth Required: ✅ YES
+   ├─ URL Params: id = Request ID
+   ├─ Body: { action, donationDate, units }
+   ├─ Response: { success: bool, newStatus: "FULFILLED" }
+   └─ Permissions: Request owner only
+
+───────────────────────────────────────────────────────────────────────────────
+3. DONORS
+───────────────────────────────────────────────────────────────────────────────
+
+   POST   /api/donors
+   │
+   ├─ Purpose: Search available donors matching criteria
+   ├─ Auth Required: ✅ YES
+   ├─ Query Filters:
+   │  ├─ bloodGroup: "O+", "A+", "B+", etc. (required)
+   │  ├─ city: string (partial match)
+   │  ├─ state: string (partial match)
+   │  ├─ country: string (partial match)
+   │  └─ pincode: string (partial match)
+   ├─ Response: { matches: [], count: int }
+   ├─ Privacy: Names sanitized to "FirstName L."
+   └─ Limit: Returns up to 50 results
+
+───────────────────────────────────────────────────────────────────────────────
+4. DONOR RESPONSES
+───────────────────────────────────────────────────────────────────────────────
+
+   GET    /api/responses
+   │
+   ├─ Purpose: Get donor responses to your requests
+   ├─ Auth Required: ✅ YES
+   ├─ Query Params: ?requestId=request-id (optional)
+   ├─ With requestId: Returns responses to that request
+   ├─ Without requestId: Returns incoming requests for donor
+   └─ Response: { responses: [], count: int } OR { incomingRequests: [], count: int }
+
+───────────────────────────────────────────────────────────────────────────────
+
+   POST   /api/responses
+   │
+   ├─ Purpose: Create donor response to blood request
+   ├─ Auth Required: ✅ YES
+   ├─ Body: { requestId, responseMessage }
+   ├─ Validations:
+   │  ├─ Request must exist and be PENDING
+   │  ├─ Donor blood group must match
+   │  ├─ Donor can't respond twice
+   │  └─ Donor must complete onboarding
+   ├─ Response: { success: bool, responseId: string }
+   ├─ Side Effects: Recipient notification created
+   └─ Status: 201 Created, 400 Invalid, 404 Not Found, 409 Conflict
+
+───────────────────────────────────────────────────────────────────────────────
+
+   PATCH  /api/responses/:id
+   │
+   ├─ Purpose: Accept or decline donor response
+   ├─ Auth Required: ✅ YES
+   ├─ URL Params: id = Response ID
+   ├─ Body: { action: "accept" | "decline" }
+   ├─ Response: { success: bool, newStatus: "ACCEPTED"|"DECLINED" }
+   ├─ Permissions: Request owner only
+   ├─ Side Effects: Donor notification created
+   └─ Status: 200 OK, 400 Invalid action, 404 Not found
+
+───────────────────────────────────────────────────────────────────────────────
+5. NOTIFICATIONS
+───────────────────────────────────────────────────────────────────────────────
+
+   GET    /api/notifications
+   │
+   ├─ Purpose: Get user notifications
+   ├─ Auth Required: ✅ YES
+   ├─ Query Params: ?unreadOnly=true (optional)
+   ├─ Response: { notifications: [], unreadCount: int, total: int }
+   └─ Categories: RESPONSES, REQUESTS, DONATIONS, ACCOUNT, SECURITY
+
+───────────────────────────────────────────────────────────────────────────────
+
+   POST   /api/notifications
+   │
+   ├─ Purpose: Create notification (internal use)
+   ├─ Auth Required: ❌ NO
+   ├─ Body: { userId, category, title, message, relatedRequestId? }
+   ├─ Deduplication: Skips duplicates within 1 hour
+   ├─ Response: { success: bool, notificationId: string }
+   └─ Status: 201 Created, 400 Invalid, 500 Error
+
+═══════════════════════════════════════════════════════════════════════════════
+                             ENDPOINT SUMMARY TABLE
+═══════════════════════════════════════════════════════════════════════════════
+
+Endpoint                           │ Method │ Auth │ Purpose
+───────────────────────────────────┼────────┼──────┼─────────────────────────
+/api/auth/[...all]                 │ G/P   │  NO  │ Authentication
+/api/requests                       │ GET    │ YES  │ Get requests
+/api/requests/:id/fulfill           │ POST   │ YES  │ Mark fulfilled
+/api/donors                         │ POST   │ YES  │ Search donors
+/api/responses                      │ GET    │ YES  │ Get responses
+/api/responses                      │ POST   │ YES  │ Create response
+/api/responses/:id                  │ PATCH  │ YES  │ Accept/decline
+/api/notifications                  │ GET    │ YES  │ Get notifications
+/api/notifications                  │ POST   │ NO   │ Create notification
+
+═══════════════════════════════════════════════════════════════════════════════
+                               REQUEST WORKFLOW
+═══════════════════════════════════════════════════════════════════════════════
+
+MEMBER REQUESTS BLOOD:
+  1. Create request (dashboard form → server action)
+  2. POST /api/responses (donor responds to request)
+  3. GET /api/notifications (member sees response)
+  4. PATCH /api/responses/:id (member accepts response)
+  5. POST /api/requests/:id/fulfill (mark as fulfilled)
+
+MEMBER FINDS DONORS:
+  1. POST /api/donors { bloodGroup, city, ... }
+  2. GET /api/responses (see incoming requests if donor)
+  3. POST /api/responses { requestId, message } (respond to request)
+
+DONOR RESPONDS TO REQUEST:
+  1. GET /api/responses (get incoming requests)
+  2. POST /api/responses (respond with intent to donate)
+  3. GET /api/notifications (see if accepted/declined)
+
+═══════════════════════════════════════════════════════════════════════════════
+                              DATA CONSTRAINTS
+═══════════════════════════════════════════════════════════════════════════════
+
+BLOOD GROUPS (8 valid):
+  A+, A-, B+, B-, AB+, AB-, O+, O-
+
+URGENCY LEVELS:
+  NORMAL, URGENT, CRITICAL
+
+REQUEST STATUS:
+  PENDING, FULFILLED, CANCELLED, EXPIRED
+
+RESPONSE STATUS:
+  PENDING, ACCEPTED, DECLINED
+
+NOTIFICATION CATEGORIES:
+  RESPONSES, REQUESTS, DONATIONS, ACCOUNT, SECURITY
+
+═══════════════════════════════════════════════════════════════════════════════
+                           RESPONSE FORMATS
+═══════════════════════════════════════════════════════════════════════════════
+
+SUCCESS RESPONSE (200):
+{
+  "data": { ... },
+  "count": 5
+}
+
+ERROR RESPONSE:
+{
+  "error": "Error message"
+}
+
+CREATED RESPONSE (201):
+{
+  "success": true,
+  "id": "resource-id"
+}
+
+═══════════════════════════════════════════════════════════════════════════════
+                          HTTP STATUS CODES
+═══════════════════════════════════════════════════════════════════════════════
+
+200 - OK / Success
+201 - Created (POST success)
+400 - Bad Request / Validation Error
+401 - Unauthorized (not logged in)
+403 - Forbidden (don't have permission)
+404 - Not Found
+409 - Conflict (duplicate response)
+500 - Internal Server Error
+
+═══════════════════════════════════════════════════════════════════════════════
+                            SECURITY & RULES
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ All endpoints require authentication (except auth routes & notification POST)
+✅ User ID verified from session
+✅ Request ownership verified before operations
+✅ Blood group validation required
+✅ SQL injection protection via Drizzle ORM
+✅ Input sanitization on all user data
+✅ Privacy: Names masked in donor search
+✅ Duplicate prevention: Can't respond twice to same request
+✅ Transactions used for multi-step operations
+✅ Cache revalidation after mutations
+
+═══════════════════════════════════════════════════════════════════════════════
+                        TESTING WITH CURL
+═══════════════════════════════════════════════════════════════════════════════
+
+GET REQUESTS:
+  curl -X GET http://localhost:3000/api/requests \
+    -H "Cookie: session=YOUR_SESSION_TOKEN"
+
+SEARCH DONORS:
+  curl -X POST http://localhost:3000/api/donors \
+    -H "Content-Type: application/json" \
+    -H "Cookie: session=YOUR_SESSION_TOKEN" \
+    -d '{"bloodGroup":"O+","city":"Mumbai"}'
+
+CREATE RESPONSE:
+  curl -X POST http://localhost:3000/api/responses \
+    -H "Content-Type: application/json" \
+    -H "Cookie: session=YOUR_SESSION_TOKEN" \
+    -d '{"requestId":"req-123","responseMessage":"I can help"}'
+
+GET NOTIFICATIONS:
+  curl -X GET http://localhost:3000/api/notifications \
+    -H "Cookie: session=YOUR_SESSION_TOKEN"
+
+═══════════════════════════════════════════════════════════════════════════════
+
+Generated: December 13, 2024
+Status: ✅ Active & Fully Functional
+Documentation: See API_DOCUMENTATION.md for detailed info
+
+═══════════════════════════════════════════════════════════════════════════════

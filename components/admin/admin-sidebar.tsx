@@ -14,13 +14,11 @@ import {
   AlertTriangle,
   Ambulance,
   Calendar,
-  BookOpen,
   Ticket,
   BarChart3,
   FileText,
   Lock,
   Settings,
-  LogOut,
   Menu,
   X,
 } from 'lucide-react'
@@ -73,7 +71,7 @@ const NAV_SECTIONS = [
     items: [{ label: 'Audit Logs', href: '/admin/audit-logs', icon: Lock }],
   },
   {
-    label: 'SETTINGS',
+    label: 'SYSTEM',
     items: [{ label: 'Admin Settings', href: '/admin/settings', icon: Settings }],
   },
 ]
@@ -111,12 +109,12 @@ export function AdminSidebar({ admin }: AdminSidebarProps) {
         {/* Header */}
         <div className="admin-sidebar-header">
           <div className="admin-sidebar-logo">
-            <HeartPulse />
+            <HeartPulse size={24} />
             <span>Hemo Orbit</span>
           </div>
         </div>
 
-        {/* Navigation */}
+        {/* Navigation - with independent scrolling */}
         <nav className="admin-sidebar-nav">
           {NAV_SECTIONS.map((section) => (
             <div key={section.label}>
@@ -130,7 +128,7 @@ export function AdminSidebar({ admin }: AdminSidebarProps) {
                     className={`admin-sidebar-item ${isActive(item.href) ? 'active' : ''}`}
                     onClick={() => setMobileOpen(false)}
                   >
-                    <Icon size={20} />
+                    <Icon size={19} />
                     <span>{item.label}</span>
                   </Link>
                 )

@@ -11,15 +11,16 @@ export const metadata = { title: 'Members | Admin Dashboard | Hemo Orbit' }
 export default async function AdminMembersPage({
   searchParams,
 }: {
-  searchParams: { search?: string; status?: string; sort?: string }
+  searchParams: Promise<{ search?: string; status?: string; sort?: string }>
 }) {
   // Server-side admin authorization
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user || session.user.role !== 'ADMIN') redirect('/login')
 
-  const search = searchParams.search || ''
-  const statusFilter = searchParams.status || 'all'
-  const sort = searchParams.sort || 'latest'
+  const params = await searchParams
+  const search = params.search || ''
+  const statusFilter = params.status || 'all'
+  const sort = params.sort || 'latest'
 
   // Build where conditions
   const conditions = [eq(user.role, 'MEMBER')]
