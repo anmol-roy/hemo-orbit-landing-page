@@ -3,7 +3,7 @@ import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { supportReplies, supportTickets } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
-import { nanoid } from 'nanoid'
+import { randomUUID } from 'crypto'
 
 export async function POST(
   request: Request,
@@ -38,7 +38,7 @@ export async function POST(
     }
 
     // Create reply
-    const replyId = nanoid()
+    const replyId = randomUUID()
     const reply = {
       id: replyId,
       ticketId,
